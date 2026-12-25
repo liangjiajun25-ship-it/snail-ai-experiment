@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>蜗牛爬一建</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { width:100%; height:100%; margin:0; overflow:hidden; background:#87b5d9; font-family:"PingFang SC","Microsoft YaHei",sans-serif; }
+  #wrap { position:relative; width:100%; height:100vh; min-height:480px; display:flex; align-items:center; justify-content:center; background:linear-gradient(#6fa8cf,#cfe8f7); cursor:pointer; }
+  canvas { display:block; touch-action:none; user-select:none; -webkit-user-select:none; }
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="game"></canvas></div>
+<script>
+(function(){
+  "use strict";
+  var canvas = document.getElementById("game");
+  var ctx = canvas.getContext("2d");
+  var W = 0, H = 0, DPR = 1;
+
+  function resize(){
+    DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+    var wrapEl = document.getElementById("wrap");
+    var vw = wrapEl.clientWidth || window.innerWidth, vh = wrapEl.clientHeight || window.innerHeight;
+    // 9:16 stage, fit inside viewport
+    var w = Math.min(vw, vh * 9 / 16);
+    var h = w * 16 / 9;
+    if (h > vh) { h = vh; w = h * 9 / 16; }
+    W = w; H = h;
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+    canvas.width = Math.round(w * DPR);
+    canvas.height = Math.round(h * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // Safe zones: right 15% and bottom 12% hold no key elements (Douyin buttons).
+  function safeW(){ return W * 0.85; }
+  function safeH(){ return H * 0.88; }
+
+  var STATE = { READY:0, PLAY:1, OVER:2 };
+  var state = STATE.READY;
+  var GAME_SECONDS = 30;
+
+  var meters = 0;          // height climbed
+  var best = 0;
+  var timeLeft = GAME_SECONDS;
+  var vy = 0;              // snail vertical velocity (m/s, + = up)
+  var snailY = 0;          // snail screen y offset from anchor (px, for bounce)
+  var scroll = 0;          // world scroll px
+  var combo = 0;
+  var stun = 0;            // seconds remaining stunned
+  var bricks = [];         // falling bricks {x, y, v, rot}
+  var spawnTimer = 0;
+  var pops = [];           // floating "+1m" texts {x,y,text,life}
+  var shake = 0;
+  var lastTs = 0;
+  var elapsed = 0;
+
+  var LANES = [0.16, 0.36, 0.56, 0.72];
+  var laneIdx = 1;
+  var snailX = 0.36; // current x ratio, eases toward lane
+
+  function reset(){
+    meters = 0; timeLeft = GAME_SECONDS; vy = 0; snailY = 0;
+    scroll = 0; combo = 0; stun = 0; bricks = []; pops = [];
+    spawnTimer = 1.2; shake = 0; elapsed = 0; laneIdx = 1; snailX = LANES[1];
+  }
+
+  function titleFor(m){
+    if (m >= 130) return "蜗牛本牛 · 封神";
+    if (m >= 100) return "一建上岸！";
+    if (m >= 75)  return "四门全过预备役";
+    if (m >= 50)  return "脚手架老手";
+    if (m >= 28)  return "工地学徒";
+    return "刚进场的小蜗牛";
+  }
+
+  function tap(ratio){
+    if (state === STATE.READY){
+      reset(); state = STATE.PLAY; climb(); return;
+    }
+    if (state === STATE.OVER){
+      state = STATE.READY; reset(); return;
+    }
+    // tap left half = dodge left, right half = dodge right; every tap also climbs
+    if (typeof ratio === "number"){
+      if (ratio < 0.42 && laneIdx > 0) laneIdx -= 1;
+      else if (ratio > 0.58 && laneIdx < LANES.length - 1) laneIdx += 1;
+    }
+    climb();
+  }
+
+  function climb(){
+    if (stun > 0) return;
+    combo += 1;
+    var boost = 5.2 + Math.min(combo, 20) * 0.12;
+    vy = Math.min(vy + boost, 13);
+    pops.push({ x: W * snailX + 30, y: anchorY() - 60, text: "爬!", life: 0.6 });
+  }
+
+  function anchorY(){ return safeH() * 0.62; }
+
+  var lastTapAt = 0, lastPointerAt = 0;
+  function onTap(clientX, src){
+    var now = Date.now();
+    if (src === "click" && now - lastPointerAt < 600) return; // click echo of pointer tap
+    if (src !== "click"){
+      if (now - lastTapAt < 60) return; // dedupe pointer+touch double-fire
+      lastTapAt = now; lastPointerAt = now;
+    }
+    var r = canvas.getBoundingClientRect();
+    tap((clientX - r.left) / r.width);
+  }
+  document.getElementById("wrap").addEventListener("pointerdown", function(e){
+    e.preventDefault(); onTap(e.clientX, "pointer");
+  }, { passive: false });
+  document.getElementById("wrap").addEventListener("click", function(e){ onTap(e.clientX, "click"); });
+  document.getElementById("wrap").addEventListener("touchstart", function(e){
+    e.preventDefault();
+    if (e.changedTouches && e.changedTouches[0]) onTap(e.changedTouches[0].clientX, "touch");
+  }, { passive: false });
+  document.addEventListener("keydown", function(e){
+    if (e.code === "Space" || e.code === "ArrowUp"){ e.preventDefault(); tap(0.5); }
+    if (e.code === "ArrowLeft"){ e.preventDefault(); tap(0.2); }
+    if (e.code === "ArrowRight"){ e.preventDefault(); tap(0.8); }
+  });
+
+  function spawnBrick(){
+    // bricks fall in lanes left of the right safe zone; sometimes aimed near snail lane
+    var lane = LANES[Math.floor(Math.random() * lanes.length)];
+    bricks.push({
+      x: W * lane,
+      y: -40,
+      v: H * (0.32 + Math.random() * 0.22 + elapsed * 0.004),
+      rot: (Math.random() - 0.5) * 0.6
+    });
+  }
+
+  function update(dt){
+    elapsed += dt;
+    if (shake > 0) shake = Math.max(0, shake - dt * 3);
+
+    // floating texts always animate
+    for (var i = pops.length - 1; i >= 0; i--){
+      pops[i].y -= 46 * dt; pops[i].life -= dt;
+      if (pops[i].life <= 0) pops.splice(i, 1);
+    }
+
+    if (state !== STATE.PLAY) return;
+
+    timeLeft -= dt;
+    if (timeLeft <= 0){
+      timeLeft = 0;
+      state = STATE.OVER;
+      if (meters > best) best = meters;
+      return;
+    }
+
+    if (stun > 0) stun -= dt;
+
+    // gravity pulls the snail down; tapping pushes up
+    vy -= 9.5 * dt;
+    if (vy < -3.2) vy = -3.2;
+    var dm = vy * dt;
+    meters = Math.max(0, meters + dm);
+    scroll += dm * 26;
+    snailY += (-vy * 4 - snailY) * Math.min(1, dt * 8);
+    if (vy <= 0) combo = 0;
+    snailX += (LANES[laneIdx] - snailX) * Math.min(1, dt * 10);
+
+    // bricks
+    spawnTimer -= dt;
+    if (spawnTimer <= 0){
+      spawnBrick();
+      spawnTimer = Math.max(0.55, 1.35 - elapsed * 0.022) * (0.7 + Math.random() * 0.6);
+    }
+    var sx = W * snailX, sy = anchorY() + snailY;
+    for (var j = bricks.length - 1; j >= 0; j--){
+      var b = bricks[j];
+      b.y += b.v * dt;
+      b.rot += dt * 1.5;
+      var hit = Math.abs(b.x - sx) < W * 0.11 && Math.abs(b.y - sy) < H * 0.045;
+      if (hit && stun <= 0){
+        stun = 0.9; shake = 1; combo = 0; vy = Math.min(vy, -1);
+        meters = Math.max(0, meters - 3);
+        pops.push({ x: sx + 20, y: sy - 70, text: "哎哟! -3m", life: 0.9 });
+        bricks.splice(j, 1);
+        continue;
+      }
+      if (b.y > H + 50) bricks.splice(j, 1);
+    }
+  }
+
+  function roundRect(x, y, w, h, r){
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawBackground(){
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, "#7db3dd"); g.addColorStop(0.7, "#c4e2f2"); g.addColorStop(1, "#e8f4fa");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    // distant buildings (parallax, slow)
+    ctx.fillStyle = "rgba(120,150,180,0.45)";
+    var bw = W * 0.22, gap = W * 0.06;
+    var off = (scroll * 0.25) % (H * 0.5);
+    for (var i = -1; i < 4; i++){
+      var bx = i * (bw + gap) + W * 0.02;
+      var bh = H * (0.34 + ((i * 37) % 10) / 60);
+      ctx.fillRect(bx, H - bh + off * 0.3, bw, bh);
+    }
+    // crane silhouette top-left
+    ctx.strokeStyle = "rgba(90,110,140,0.7)"; ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(W * 0.08, H * 0.30); ctx.lineTo(W * 0.08, H * 0.06);
+    ctx.lineTo(W * 0.55, H * 0.06); ctx.lineTo(W * 0.08, H * 0.13);
+    ctx.moveTo(W * 0.46, H * 0.06); ctx.lineTo(W * 0.46, H * 0.15);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(90,110,140,0.7)";
+    ctx.fillRect(W * 0.43, H * 0.15, W * 0.06, H * 0.025);
+  }
+
+  function drawScaffold(){
+    // vertical poles
+    var poles = [0.14, 0.36, 0.58, 0.78];
+    ctx.lineWidth = Math.max(5, W * 0.014);
+    for (var p = 0; p < poles.length; p++){
+      ctx.strokeStyle = p === 1 ? "#e08a2e" : "#9aa7b4";
+      ctx.beginPath();
+      ctx.moveTo(W * poles[p], 0); ctx.lineTo(W * poles[p], H);
+      ctx.stroke();
+    }
+    // horizontal planks scrolling with height
+    var step = H * 0.14;
+    var off = ((scroll % step) + step) % step;
+    for (var y = -step + off; y < H + step; y += step){
+      ctx.fillStyle = "#c98d4b";
+      ctx.fillRect(W * 0.08, y, W * 0.76, Math.max(6, H * 0.012));
+      ctx.fillStyle = "rgba(0,0,0,0.15)";
+      ctx.fillRect(W * 0.08, y + Math.max(6, H * 0.012), W * 0.76, 3);
+      // height markers every plank on the left pole
+      var mAt = Math.round(meters + (anchorY() - y) / 26);
+      if (mAt > 0 && mAt % 10 < 4){
+        ctx.fillStyle = "rgba(40,60,90,0.75)";
+        ctx.font = "bold " + Math.round(W * 0.032) + "px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(mAt + "m", W * 0.015, y - 4);
+      }
+    }
+    // safety net dots
+    ctx.fillStyle = "rgba(46,160,90,0.18)";
+    ctx.fillRect(W * 0.58, 0, W * 0.20, H);
+  }
+
+  function drawSnail(){
+    var sx = W * snailX;
+    var sy = anchorY() + snailY + Math.sin(elapsed * 3) * 3;
+    if (shake > 0){
+      sx += (Math.random() - 0.5) * 10 * shake;
+      sy += (Math.random() - 0.5) * 10 * shake;
+    }
+    var size = W * 0.30;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(Math.max(-0.25, Math.min(0.25, -vy * 0.02)));
+    ctx.font = Math.round(size) + "px serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("🐌", 0, 0);
+    // safety helmet
+    ctx.fillStyle = "#f7c948";
+    ctx.beginPath();
+    ctx.arc(size * 0.20, -size * 0.30, size * 0.20, Math.PI, 0);
+    ctx.closePath(); ctx.fill();
+    ctx.fillRect(size * 0.20 - size * 0.26, -size * 0.32, size * 0.52, size * 0.07);
+    ctx.restore();
+    if (stun > 0){
+      ctx.font = Math.round(W * 0.09) + "px serif";
+      ctx.textAlign = "center";
+      ctx.fillText("💫", sx + size * 0.3, sy - size * 0.55);
+    }
+  }
+
+  function drawBricks(){
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    for (var i = 0; i < bricks.length; i++){
+      var b = bricks[i];
+      ctx.save();
+      ctx.translate(b.x, b.y); ctx.rotate(b.rot);
+      ctx.font = Math.round(W * 0.13) + "px serif";
+      ctx.fillText("🧱", 0, 0);
+      ctx.restore();
+      // warning shadow line under falling brick
+      ctx.fillStyle = "rgba(200,60,40,0.25)";
+      ctx.fillRect(b.x - W * 0.05, b.y + H * 0.05, W * 0.10, 3);
+    }
+  }
+
+  function drawHUD(){
+    // top-left panel only; right/bottom zones stay clear
+    var pw = W * 0.52, ph = H * 0.085;
+    ctx.fillStyle = "rgba(20,40,70,0.55)";
+    roundRect(W * 0.04, H * 0.03, pw, ph, 14); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.font = "bold " + Math.round(W * 0.062) + "px sans-serif";
+    ctx.fillText("🏗️ " + meters.toFixed(1) + " 米", W * 0.08, H * 0.03 + ph * 0.36);
+    ctx.font = Math.round(W * 0.038) + "px sans-serif";
+    ctx.fillStyle = timeLeft <= 5 && state === STATE.PLAY ? "#ffb3a7" : "#cfe6f7";
+    ctx.fillText("⏱️ " + Math.ceil(timeLeft) + " 秒" + (combo >= 5 ? "   🔥连点x" + combo : ""),
+                 W * 0.08, H * 0.03 + ph * 0.74);
+    // time bar
+    ctx.fillStyle = "rgba(255,255,255,0.35)";
+    roundRect(W * 0.04, H * 0.03 + ph + 8, pw, 8, 4); ctx.fill();
+    ctx.fillStyle = "#f7c948";
+    roundRect(W * 0.04, H * 0.03 + ph + 8, pw * Math.max(0, timeLeft / GAME_SECONDS), 8, 4); ctx.fill();
+  }
+
+  function drawPops(){
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.font = "bold " + Math.round(W * 0.045) + "px sans-serif";
+    for (var i = 0; i < pops.length; i++){
+      var p = pops[i];
+      ctx.fillStyle = "rgba(255,120,40," + Math.max(0, Math.min(1, p.life * 1.6)) + ")";
+      ctx.fillText(p.text, p.x, p.y);
+    }
+  }
+
+  function centerText(text, y, size, color, bold){
+    ctx.fillStyle = color;
+    ctx.font = (bold ? "bold " : "") + Math.round(size) + "px sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    // center within safe width so text never enters the right button zone
+    ctx.fillText(text, safeW() / 2, y);
+  }
+
+  function drawReady(){
+    ctx.fillStyle = "rgba(15,35,60,0.45)";
+    ctx.fillRect(0, 0, W, H);
+    centerText("🐌 蜗牛爬一建 🏗️", H * 0.24, W * 0.105, "#ffffff", true);
+    centerText("点左半边往左躲，点右半边往右躲", H * 0.33, W * 0.058, "#ffe9a8", true);
+    centerText("每次点击蜗牛都会往上爬，躲开砖头 🧱", H * 0.39, W * 0.05, "#ffffff", false);
+    centerText("30 秒，你能爬多高？", H * 0.45, W * 0.05, "#ffffff", false);
+    var pulse = 1 + Math.sin(elapsed * 5) * 0.06;
+    centerText("👆 点我开始", H * 0.60, W * 0.085 * pulse, "#f7c948", true);
+    if (best > 0) centerText("历史最高 " + best.toFixed(1) + " 米", H * 0.70, W * 0.042, "#cfe6f7", false);
+  }
+
+  function drawOver(){
+    ctx.fillStyle = "rgba(15,35,60,0.55)";
+    ctx.fillRect(0, 0, W, H);
+    var cx = safeW() / 2, cw = safeW() * 0.88;
+    ctx.fillStyle = "#ffffff";
+    roundRect(cx - cw / 2, H * 0.16, cw, H * 0.46, 24); ctx.fill();
+    centerText("⏰ 时间到！", H * 0.225, W * 0.07, "#33475e", true);
+    centerText(meters.toFixed(1) + " 米", H * 0.315, W * 0.13, "#e07b1f", true);
+    centerText("🏆 " + titleFor(meters), H * 0.405, W * 0.068, "#c0392b", true);
+    centerText(meters >= 100 ? "蜗牛也能上岸，慢就是快！" : "差一点就上岸，再爬一次？",
+               H * 0.475, W * 0.042, "#5a6b7d", false);
+    if (best > 0) centerText("历史最高 " + best.toFixed(1) + " 米", H * 0.525, W * 0.04, "#8a99ab", false);
+    centerText("📸 截图晒出你的成绩", H * 0.575, W * 0.042, "#5a6b7d", false);
+    var pulse = 1 + Math.sin(elapsed * 5) * 0.06;
+    centerText("👆 点我再来一局", H * 0.72, W * 0.075 * pulse, "#f7c948", true);
+  }
+
+  function draw(){
+    ctx.clearRect(0, 0, W, H);
+    drawBackground();
+    drawScaffold();
+    drawBricks();
+    drawSnail();
+    drawPops();
+    if (state === STATE.PLAY) drawHUD();
+    if (state === STATE.READY) drawReady();
+    if (state === STATE.OVER) drawOver();
+  }
+
+  function frame(ts){
+    if (!lastTs) lastTs = ts;
+    var dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+    update(dt);
+    draw();
+    requestAnimationFrame(frame);
+  }
+  reset();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
